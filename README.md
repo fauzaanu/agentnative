@@ -1,6 +1,6 @@
 # Desktop CLI MCP
 
-An Agent Skill for connecting desktop apps to Codex CLI, Claude Code, and Antigravity (`agy`). It documents Spinoff's approach to launching signed-in CLIs, giving each chat turn a scoped HTTP MCP route, exposing the same tools over stdio, and streaming replies, tool calls, and workspace updates to the desktop.
+An Agent Skill for connecting desktop apps to Codex CLI, Claude Code, and Antigravity (`agy`). It shows how to launch signed-in CLIs, give each chat turn a scoped HTTP MCP route, expose the same tools over stdio, and stream replies, tool calls, and workspace updates to the desktop.
 
 ## Install
 
@@ -22,4 +22,4 @@ Start a new session in the target project. In any repo, you can also point your 
 - [Loopback HTTP and stdio MCP](references/loopback-mcp.md) covers authentication, turn lifetime, shared tools, revisions, and database contention.
 - [Chat and activity UI](references/chat-and-activity-ui.md) covers chat persistence, progress, and live workspace refresh.
 
-The launch examples reflect Spinoff's implementation. Check the installed binaries for version-specific flags and event shapes before adopting them.
+Check the installed binaries for version-specific flags and event shapes before adopting them.
