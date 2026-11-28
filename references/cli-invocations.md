@@ -6,11 +6,13 @@ These launch examples use the `myapp` server name. Substitute your app's server 
 
 - Resolve an absolute executable using `PATH`. Fall back to executable files in `~/.local/bin`, `/opt/homebrew/bin`, and `/usr/local/bin` for desktop sessions with a sparse `PATH`. Report installation and sign-in errors separately.
 - For login-backed chat and drafts, resolve home from the OS account and construct the child environment from a short `PATH` beginning with the CLI binary directory, the resolved `HOME`, and the generated app MCP bearer when needed. Leave provider API keys and alternate config or home overrides out of chat. A working CLI login avoids a separate API-key setup in the desktop app. Model work can still use an online account and its quota.
-- Populate the picker without a network call. The example app parses the bounded `~/.codex/models_cache.json` catalog for Codex, keeping unique valid slugs with `visibility: "list"` and using a curated fallback. For Claude Code it uses aliases such as `sonnet` and `opus`. For `agy` it uses a curated list of slugs. Use `agy models` for an explicit catalog check when network access is intended. [Antigravity headless mode](https://antigravity.google/docs/cli/headless/)
-- Offer Default by omitting `--model`. Pass an explicit choice as two arguments, `--model` and the validated ID. The example app accepts identifiers matching `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[1m\])?$`. Treat selected and reported models separately. Carry forward the latest model reported in normalized progress.
+- Populate the picker without a network call. The example app parses the bounded `~/.codex/models_cache.json` catalog for Codex, keeping unique valid slugs with `visibility: "list"` and using a curated fallback. For Claude Code it uses aliases such as `sonnet` and `opus`. For Antigravity ACP, populate the picker from session configuration options when the agent exposes a model selector. [Google ACP documentation](https://antigravity.google/docs/ide/extensions/acp/)
+- For process-per-turn CLI adapters, offer Default by omitting `--model`. Pass an explicit choice as two arguments, `--model` and the validated ID. The example app accepts identifiers matching `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[1m\])?$`. Treat selected and reported models separately. Carry forward the latest model reported in normalized progress.
 - Verify flag availability, one new turn, one resume, and one authenticated test tool call against the version you ship. The launch patterns below are source-checked. Provider flags, model catalogs, and event formats can change between versions.
 
 ## Codex CLI
+
+Use `codex app-server` over stdio for interactive clients that need native sign-in, approvals, and streamed events. The local CLI examples below are scoped to local or open-source integrations using native sign-in. Never extract or proxy OAuth tokens. Use billed APIs for commercial or hosted services and bulk automated image rendering. [Codex App Server](https://learn.chatgpt.com/docs/app-server), [OpenAI image generation API](https://developers.openai.com/api/docs/guides/image-generation)
 
 ### Chat
 
@@ -81,37 +83,42 @@ For the login-backed draft path, use `--print --output-format stream-json --json
 
 ## Antigravity CLI
 
-### Chat and MCP registration
+### Interactive ACP sessions
 
-```text
-agy --print= --input-format stream-json --output-format stream-json
-  --mode plan --sandbox --disable-slash-commands --settings <inline-settings-json>
-  --app_data_dir=<relative-data-dir>
-```
+Launch Google's official, unmodified `agy acp` in the project working directory, or launch the official `antigravity-acp` executable if installed through the ACP registry. Keep stdin and stdout open and exchange newline-delimited JSON-RPC 2.0 messages. Keep stderr separate and redact diagnostics before displaying them. [Google ACP documentation](https://antigravity.google/docs/ide/extensions/acp/), [ACP transport](https://agentclientprotocol.com/protocol/transports)
 
-Send one newline-terminated input record of the form `{"event":"user","message":{"content":"<instructions and message>"}}`. Append `--model <id>` when selected. The example app resumes using `--resume <conversation-id>`. The public headless reference also documents `--conversation <id>`. Verify which flag your build supports. [Antigravity headless mode](https://antigravity.google/docs/cli/headless/)
+1. Send `initialize` with `protocolVersion: 1` and the client capabilities you implement. Use the returned agent capabilities and authentication methods.
+2. When sign-in is required and `oauth-personal` is advertised, send `authenticate` with `methodId: "oauth-personal"`. Let the official process open the browser and manage its own credentials.
+3. Send `session/new` with an absolute project `cwd` and the app's scoped MCP registration in `mcpServers`. Use the HTTP example below when the agent advertises `agentCapabilities.mcpCapabilities.http`. Otherwise use the app's stdio MCP entry point if supported and appropriate, or report that the required transport is unavailable. Retain the returned `sessionId`.
+4. Send `session/prompt` with the session ID and a `prompt` array of content blocks such as `{"type":"text","text":"<user message>"}`. Stream `session/update` notifications for that session and answer `session/request_permission` requests based on the user's choice. Use the matching prompt response and its `stopReason` to finish the turn.
+5. On Stop, send the `session/cancel` notification with `sessionId` and wait for the pending prompt response. If the agent stops responding, terminate and reap the app-owned process. Reuse a live session across turns. Across processes, use `session/load` only when the agent advertises `loadSession`.
 
-Use a private stable working directory per harness. Write `.agents/mcp_config.json` under that directory at mode `0600`, using the following shape. The example app serializes `agy` chat turns because that config filename is shared. Remove the config at turn end. Workspace-local registration keeps the runtime endpoint out of user-global settings. [Antigravity MCP configuration](https://antigravity.google/docs/cli/mcp/), [Customization discovery](https://antigravity.google/docs/customization-discovery/)
+An HTTP MCP registration looks like this.
 
 ```json
 {
-  "mcpServers": {
-    "myapp": {
-      "serverUrl": "<scoped-endpoint>",
-      "headers": { "Authorization": "Bearer <runtime-value>" }
-    }
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "session/new",
+  "params": {
+    "cwd": "/absolute/project",
+    "mcpServers": [
+      {
+        "type": "http",
+        "name": "myapp",
+        "url": "<scoped-loopback-endpoint>",
+        "headers": [{"name": "Authorization", "value": "Bearer <runtime-value>"}]
+      }
+    ]
   }
 }
 ```
 
-- Keep the ordinary CLI login home. Create a private app-managed data directory for conversations and tool data, then pass its path relative to the user's `.gemini` directory in `--app_data_dir=`. The directory stays stable across resumes.
-- Pass `toolPermission: "request-review"` and `allowNonWorkspaceAccess: false` in the settings JSON. Under `permissions.allow` grant `mcp(myapp/*)` plus recursive `read_file(<data-dir>/brain)` and `read_file(<data-dir>/mcp/myapp)` access for spill files and tool schemas. Use actual absolute paths in these rules.
-- Under `permissions.deny` use `read_file(<work-dir>/.agents)`, `write_file(*)`, `command(*)`, `read_url(*)`, and `execute_url(*)`. Plan mode alone leaves inherited tool permissions in play. A `read_file(*)` deny takes precedence over the narrow read grants and breaks spill/schema reads.
-- Inspect `init.tools` when present and correlate absence of the workspace tools with the live listener's connection flag. The example app reports a workspace MCP setup error if discovery reports no workspace tools and the scoped endpoint was never reached. Headless approval denials can still return exit code zero. Verify required calls with actual tool and mutation results.
+The bearer belongs to the app's loopback service. Keep it out of logs and revoke it when the registration ends. If a turn needs its own route, create a new session with that registration, or load a session with the new registration when supported. Verify MCP access with an actual tool call. [ACP session setup](https://agentclientprotocol.com/protocol/session-setup), [ACP prompt turn](https://agentclientprotocol.com/protocol/prompt-turn)
 
-### Structured draft
+### Compliance Warning
 
-Use `--print= --input-format stream-json --output-format stream-json --json-schema <schema-file> --mode plan --sandbox --disable-slash-commands --settings <inline-settings-json>`, with optional model selection and the same stdin envelope. The draft runs in a private temporary directory. Deny file reads/writes, commands, MCP, and URL execution. Deny URL reads for regular drafts and allow `read_url(*)` for research drafts. Check for a terminal `result` with `status: "SUCCESS"` and a nonempty `structured_output` object.
+Use ACP for single-user, manually initiated interactive work with user oversight. Never wrap `agy -p` or `agy --print` inside a third-party app, scrape or proxy OAuth tokens, or call undocumented internal quota endpoints. Google's ACP documentation supports launching its official server from ACP clients. Its FAQ excludes third-party headless wrappers on consumer plans, and Section 6 permits suspension or termination for unauthorized access. Use billed APIs for unattended bulk workloads. [Google ACP documentation](https://antigravity.google/docs/ide/extensions/acp/), [Antigravity FAQ](https://antigravity.google/docs/faq/), [Antigravity terms](https://antigravity.google/terms)
 
 ## Stream handling and Stop
 
@@ -119,8 +126,8 @@ Use `--print= --input-format stream-json --output-format stream-json --json-sche
 | --- | --- |
 | Codex | Capture `thread_id`. Key `item.started`, `item.updated`, and `item.completed` by item ID. Map reasoning, response text, and tool status into distinct rows. Replace snapshots and append deltas. Treat `turn.failed` as terminal failure. |
 | Claude Code | Capture `session_id`. Merge `stream_event` block starts, text/thinking/JSON deltas and stops with assistant and user snapshots. Correlate tool results by tool-use ID and deduplicate snapshots against partial events. Check `result`, `is_error`, and the result subtype. |
-| Antigravity | Decode the `event` envelope. Use `init`, `step_update` keyed by step index and kind, and tool events. Require a usable `result.conversation_id` and a successful terminal result. Prefer `result.response` for the final chat reply. |
+| Antigravity | Route `session/update` by session ID. Append message and thought chunks, and merge tool updates by tool-call ID. Match JSON-RPC responses by request ID and finish on the prompt response or error. |
 
 - Buffer partial lines, skip malformed and oversized chat/draft records, and flush a final line at EOF. The example app caps harness lines at 1 MiB. Its separate image scanner cancels the process on a scan error, including a record that exceeds its 4 MiB buffer limit. Keep terminal errors separate from displayable reasoning and never relay raw diagnostics. Reject a missing chat response or invalid conversation ID.
-- Give each process a run ID. Gate live callbacks until the PID is available. Serialize progress with a monotonic sequence and stable item IDs. Use the authenticated MCP middleware as the source of workspace tool rows and suppress duplicate CLI rows, including the Antigravity `call_mcp_tool` wrapper.
-- Use `exec.CommandContext` and `SysProcAttr: &syscall.SysProcAttr{Setpgid: true}` on Unix. Set `cmd.Cancel` to signal the child group with `syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)`. Map `ESRCH` to `os.ErrProcessDone`. Use a short `WaitDelay`, reap the process and drain output before finalizing the run. On other platforms, use the corresponding process-tree primitive. Stop accepts a run ID and resolves it to the app-owned cancel function.
+- Give each process a run ID. Gate live callbacks until the PID is available. Serialize progress with a monotonic sequence and stable item IDs. Use the authenticated MCP middleware as the source of workspace tool rows and suppress duplicate CLI rows.
+- For process-per-turn adapters and ACP shutdown fallback, use `exec.CommandContext` and `SysProcAttr: &syscall.SysProcAttr{Setpgid: true}` on Unix. Set `cmd.Cancel` to signal the child group with `syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)`. Map `ESRCH` to `os.ErrProcessDone`. Use a short `WaitDelay`, reap the process and drain output before finalizing the run. On other platforms, use the corresponding process-tree primitive. Stop accepts a run ID and resolves it to the app-owned cancel function.
